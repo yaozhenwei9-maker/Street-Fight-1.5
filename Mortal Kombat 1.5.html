@@ -1,0 +1,266 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <title>Mortal Kombat V4 - Titan & Overdrive</title>
+    <style>
+        body { background: #000; display: flex; flex-direction: column; align-items: center; color: white; font-family: 'Verdana', sans-serif; margin: 0; overflow: hidden; }
+        canvas { border: 4px solid #444; background: #111; display: none; box-shadow: 0 0 30px #f00; }
+        .shake { animation: shake 0.1s infinite; }
+        @keyframes shake { 0% { transform: translate(2px, 1px); } 50% { transform: translate(-2px, -1px); } 100% { transform: translate(1px, -2px); } }
+        
+        #menu-screen, #selection-screen { width: 1024px; height: 576px; background: #1a1a1a; display: flex; flex-direction: column; align-items: center; justify-content: center; border: 4px solid #cc0000; box-sizing: border-box; }
+        #menu-screen { background: linear-gradient(rgba(0,0,0,0.8), rgba(0,0,0,0.8)), url('https://images.alphacoders.com') center/cover; }
+        .btn { padding: 15px 40px; background: #cc0000; color: white; border: 2px solid #fff; cursor: pointer; font-weight: bold; margin: 10px; font-size: 20px; transition: 0.3s; }
+        .btn:hover { background: #ff0000; transform: scale(1.1); }
+
+        .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; width: 95%; max-height: 450px; overflow-y: auto; padding: 10px; }
+        .card { padding: 10px; background: rgba(255,255,255,0.05); border: 1px solid #444; cursor: pointer; text-align: center; border-radius: 5px; }
+        .card:hover { border-color: #ffcc00; background: rgba(255,204,0,0.1); }
+        .card h3 { margin: 5px 0; color: #ffcc00; font-size: 13px; }
+        .card p { font-size: 9px; color: #aaa; margin: 0; }
+
+        .ui { position: absolute; width: 1024px; display: none; justify-content: space-between; padding: 20px; box-sizing: border-box; pointer-events: none; }
+        .bar-container { width: 380px; background: rgba(0,0,0,0.7); padding: 10px; border-radius: 10px; }
+        .health-bar { height: 20px; background: #222; border: 2px solid #fff; position: relative; }
+        .health-fill { height: 100%; background: linear-gradient(90deg, #d00, #ff0); transition: width 0.2s; }
+        .stamina-bar { height: 6px; background: #111; margin-top: 4px; border: 1px solid #444; }
+        .stamina-fill { height: 100%; background: #0f0; width: 100%; }
+        .def-bar { height: 8px; background: #000; margin-top: 4px; border: 1px solid #666; }
+        .def-fill { height: 100%; background: #a0f; width: 0%; box-shadow: 0 0 10px #a0f; }
+        #timer { font-size: 40px; color: #ffcc00; font-weight: bold; }
+        #msg { position: absolute; top: 40%; width: 100%; text-align: center; font-size: 80px; color: #f00; font-weight: bold; text-shadow: 4px 4px #000; display: none; z-index: 100; }
+    </style>
+</head>
+<body>
+
+    <div id="menu-screen">
+        <h1 style="color:#ffcc00; font-size: 50px; text-shadow: 4px 4px #000;">KOMBAT V4: TITAN</h1>
+        <button class="btn" onclick="setMode('solo')">1 JUGADOR (VS IA)</button>
+        <button class="btn" onclick="setMode('multi')">2 JUGADORES</button>
+    </div>
+
+    <div id="selection-screen" style="display:none;">
+        <h1 id="turn-text" style="font-size: 24px; color: #ffcc00;">P1: ELIGE ULTI</h1>
+        <div id="options-grid" class="grid"></div>
+    </div>
+
+    <div id="msg">FINISH HIM</div>
+
+    <div class="ui" id="game-ui">
+        <div class="bar-container">
+            <div class="health-bar"><div id="p1-fill" class="health-fill" style="width: 100%;"></div></div>
+            <div class="stamina-bar"><div id="p1-stam" class="stamina-fill"></div></div>
+            <div class="def-bar"><div id="p1-def-bar" class="def-fill"></div></div>
+        </div>
+        <div id="timer">99</div>
+        <div class="bar-container" style="text-align: right;">
+            <div class="health-bar"><div id="p2-fill" class="health-fill" style="width: 100%;"></div></div>
+            <div class="stamina-bar"><div id="p2-stam" class="stamina-fill"></div></div>
+            <div class="def-bar"><div id="p2-def-bar" class="def-fill"></div></div>
+        </div>
+    </div>
+
+    <canvas id="gameCanvas" width="1024" height="576"></canvas>
+
+    <script>
+        const canvas = document.querySelector('canvas');
+        const c = canvas.getContext('2d');
+        const gravity = 0.7;
+        let gameActive = false, gameMode = 'solo', timeRemaining = 99;
+        let projectiles = [], particles = [];
+        let p1Choices = { ulti: 0, def: 0, armor: 0, pas: [] };
+        let p2Choices = { ulti: 0, def: 0, armor: 0, pas: [] };
+        let selectionStep = 0, finishMode = false;
+
+        // --- HABILIDADES ---
+        const ultis = [
+            {id:1, name:"FUEGO", d:"Bola 30% dmg"}, {id:2, name:"HIELO", d:"5s Congelar"},
+            {id:3, name:"TELEPORT", d:"Golpe espalda"}, {id:4, name:"CHAOS", d:"Control inverso"},
+            {id:5, name:"MURO PIEDRA", d:"Escudo 3 hits"}, {id:6, name:"CORTE VIENTO", d:"Daño rápido x2"}
+        ];
+        const definitives = [
+            {id:1, name:"TERREMOTO", d:"Shake/Stun"}, {id:2, name:"BERSERKER", d:"Dmg x5 / Recibes x2"},
+            {id:3, name:"DIABLO", d:"Veneno 7s"}, {id:4, name:"GRAVEDAD", d:"Atrae al rival"},
+            {id:5, name:"ESPEJO", d:"Refleja 100% (5s)"}
+        ];
+        const armors = [
+            {id:1, name:"PINCHOS", d:"Refleja 50%"}, {id:2, name:"DIOS", d:"Reduce 50% dmg"},
+            {id:3, name:"OBSIDIANA", d:"Inmune proyectiles"}, {id:4, name:"PLUMA", d:"Salto y Vel x2"}
+        ];
+        const passives = [
+            {id:1, name:"CURA", d:"2% cada 5s"}, {id:2, name:"FURIA", d:"Crit <25% HP"},
+            {id:3, name:"VAMPIRO", d:"1% cura x hit"}, {id:4, name:"RAYO", d:"+30% Vel"},
+            {id:5, name:"MAESTRO", d:"Fast Def charge"}, {id:6, name:"PESADO", d:"Anti-knockback"}
+        ];
+
+        function setMode(m) { gameMode = m; document.getElementById('menu-screen').style.display = 'none'; document.getElementById('selection-screen').style.display = 'flex'; renderOptions(); }
+
+        function renderOptions() {
+            const grid = document.getElementById('options-grid'); grid.innerHTML = '';
+            let list = selectionStep < 2 ? ultis : (selectionStep < 4 ? definitives : (selectionStep < 6 ? armors : passives));
+            const turn = selectionStep % 2 === 0 ? "P1" : (gameMode === 'solo' ? "IA" : "P2");
+            document.getElementById('turn-text').innerText = turn + ": ELIGE " + (selectionStep < 6 ? "HABILIDAD" : "PASIVAS (2)");
+
+            if (gameMode === 'solo' && selectionStep % 2 !== 0) {
+                setTimeout(() => {
+                    let rand = list[Math.floor(Math.random()*list.length)].id;
+                    handleChoice(rand);
+                    if(selectionStep === 7) handleChoice(list[Math.floor(Math.random()*list.length)].id);
+                }, 300); return;
+            }
+
+            list.forEach(opt => {
+                const div = document.createElement('div'); div.className = 'card';
+                div.innerHTML = `<h3>${opt.name}</h3><p>${opt.d || ''}</p>`;
+                div.onclick = () => handleChoice(opt.id);
+                grid.appendChild(div);
+            });
+        }
+
+        function handleChoice(id) {
+            if (selectionStep === 0) p1Choices.ulti = id; else if (selectionStep === 1) p2Choices.ulti = id;
+            else if (selectionStep === 2) p1Choices.def = id; else if (selectionStep === 3) p2Choices.def = id;
+            else if (selectionStep === 4) p1Choices.armor = id; else if (selectionStep === 5) p2Choices.armor = id;
+            else if (selectionStep === 6) { if(!p1Choices.pas.includes(id)) p1Choices.pas.push(id); if(p1Choices.pas.length < 2) return; }
+            else if (selectionStep === 7) { if(!p2Choices.pas.includes(id)) p2Choices.pas.push(id); if(p2Choices.pas.length < 2) { startKombat(); return; } }
+            selectionStep++; renderOptions();
+        }
+
+        function startKombat() {
+            gameActive = true; document.getElementById('selection-screen').style.display = 'none';
+            document.getElementById('gameCanvas').style.display = 'block'; document.getElementById('game-ui').style.display = 'flex';
+            setInterval(() => { if(gameActive && timeRemaining > 0 && !finishMode) { timeRemaining--; document.getElementById('timer').innerText = timeRemaining; } }, 1000);
+            animate();
+        }
+
+        class Fighter {
+            constructor({ x, color, side, fill, defBar, stamBar, ctrl, isIA }) {
+                this.position = { x, y: 0 }; this.velocity = { x: 0, y: 0 };
+                this.width = 50; this.height = 150; this.color = color;
+                this.health = 100; this.defCharge = 0; this.stamina = 100; this.combo = 0;
+                this.side = side; this.fill = fill; this.defBar = defBar; this.stamBar = stamBar;
+                this.ctrl = ctrl; this.isIA = isIA;
+                this.isAttacking = false; this.isFrozen = false; this.isBerserker = false; 
+                this.isPoisoned = false; this.isMirror = false; this.stoneShield = 0;
+            }
+
+            update() {
+                if (!this.isFrozen) { this.position.x += this.velocity.x; this.position.y += this.velocity.y; }
+                if (this.position.y + this.height + this.velocity.y >= canvas.height - 50) this.velocity.y = 0; else this.velocity.y += gravity;
+                let pas = (this === p1 ? p1Choices.pas : p2Choices.pas);
+                if (this.stamina < 100) this.stamina += 0.4; document.getElementById(this.stamBar).style.width = this.stamina + '%';
+                if (this.defCharge < 100) { this.defCharge += pas.includes(5) ? 0.12 : 0.083; document.getElementById(this.defBar).style.width = this.defCharge + '%'; }
+                if (this.isIA && gameActive) this.runIA();
+                this.draw();
+            }
+
+            draw() {
+                c.fillStyle = this.isFrozen ? '#00fbff' : (this.isPoisoned ? '#2d5a27' : (this.isBerserker ? '#a0f' : (this.isMirror ? '#fff' : this.color)));
+                c.fillRect(this.position.x, this.position.y, this.width, this.height);
+                if (this.stoneShield > 0) { c.strokeStyle = '#888'; c.lineWidth = 5; c.strokeRect(this.position.x-5, this.position.y-5, this.width+10, this.height+10); }
+                if (this.isAttacking) {
+                    c.fillStyle = 'white'; const px = this.side === 1 ? this.position.x + 50 : this.position.x - 40;
+                    c.fillRect(px, this.position.y + 60, 40, 20);
+                }
+            }
+
+            attack(target) {
+                if (this.isFrozen || this.stamina < 20 || this.isAttacking) return;
+                this.isAttacking = true; this.stamina -= 20;
+                if (Math.abs(this.position.x - target.position.x) < 120 && Math.abs(this.position.y - target.position.y) < 150) {
+                    const u = (this === p1 ? p1Choices.ulti : p2Choices.ulti);
+                    const myP = this === p1 ? p1Choices.pas : p2Choices.pas;
+                    this.combo++; if(myP.includes(3)) this.health = Math.min(100, this.health + 1);
+                    if (this.combo >= 5) { this.executeUlti(target); this.combo = 0; }
+                    else target.takeDamage(this.isBerserker ? 10 : (u === 6 ? 4 : 2), this);
+                }
+                setTimeout(() => this.isAttacking = false, 150);
+            }
+
+            takeDamage(amt, attacker) {
+                if (this.isMirror && attacker) { attacker.takeDamage(amt, null); return; }
+                if (this.stoneShield > 0) { this.stoneShield--; return; }
+                const myA = this === p1 ? p1Choices.armor : p2Choices.armor;
+                const myP = this === p1 ? p1Choices.pas : p2Choices.pas;
+                let final = amt; if (myA === 2) final *= 0.5; if (this.isBerserker) final *= 2;
+                if (myP.includes(2) && this.health < 25) final *= 0.5;
+                this.health -= final; if (myA === 1 && attacker) attacker.takeDamage(final * 0.5, null);
+                document.getElementById(this.fill).style.width = Math.max(0, this.health) + '%';
+                if (this.health <= 5 && !finishMode) { finishMode = true; document.getElementById('msg').style.display = 'block'; }
+            }
+
+            executeUlti(target) {
+                const u = (this === p1 ? p1Choices.ulti : p2Choices.ulti);
+                if (u === 1) projectiles.push({ x: this.position.x, y: this.position.y + 50, speed: this.side * 15, owner: this });
+                else if (u === 2) { target.isFrozen = true; setTimeout(() => target.isFrozen = false, 5000); }
+                else if (u === 3) { this.position.x = target.position.x + (this.side * -70); target.takeDamage(15, this); }
+                else if (u === 4) { const o = {...target.ctrl}; target.ctrl.l = o.r; target.ctrl.r = o.l; setTimeout(()=>target.ctrl=o, 7000); }
+                else if (u === 5) { this.stoneShield = 3; }
+            }
+
+            useDef(target) {
+                if (this.defCharge < 100) return; this.defCharge = 0;
+                const d = (this === p1 ? p1Choices.def : p2Choices.def);
+                if (d === 1) { canvas.classList.add('shake'); target.velocity.y = -15; setTimeout(()=>canvas.classList.remove('shake'), 3000); }
+                else if (d === 2) { this.isBerserker = true; setTimeout(()=>this.isBerserker = false, 8000); }
+                else if (d === 3) { target.isPoisoned = true; let t = 0; const i = setInterval(() => { if(t++ < 7 && gameActive) target.takeDamage(2.5, null); else {target.isPoisoned=false; clearInterval(i);} }, 1000); }
+                else if (d === 4) { const grav = setInterval(() => { if(Math.abs(this.position.x - target.position.x) > 50) target.position.x += (this.position.x > target.position.x ? 5 : -5); }, 20); setTimeout(()=>clearInterval(grav), 3000); }
+                else if (d === 5) { this.isMirror = true; setTimeout(()=>this.isMirror = false, 5000); }
+            }
+
+            runIA() {
+                const target = p1; const dist = this.position.x - target.position.x;
+                if (Math.abs(dist) > 100) { this.velocity.x = dist > 0 ? -5 : 5; this.side = dist > 0 ? -1 : 1; }
+                else { this.velocity.x = 0; if(Math.random() < 0.05) this.attack(target); }
+                if (this.defCharge >= 100 && Math.random() < 0.01) this.useDef(target);
+            }
+        }
+
+        const p1 = new Fighter({ x: 150, color: '#1e90ff', side: 1, fill: 'p1-fill', defBar: 'p1-def-bar', stamBar: 'p1-stam', ctrl: { l: 'a', r: 'd', u: 'w', atk: 's', d: 'q' } });
+        const p2 = new Fighter({ x: 800, color: '#ff4757', side: -1, fill: 'p2-fill', defBar: 'p2-def-bar', stamBar: 'p2-stam', ctrl: { l: 'ArrowLeft', r: 'ArrowRight', u: 'ArrowUp', atk: 'ArrowDown', d: '-' } });
+
+        const keys = {}; window.addEventListener('keydown', e => { 
+            keys[e.key] = true;
+            if (e.key === p1.ctrl.atk) p1.attack(p2); if (e.key === p1.ctrl.d) p1.useDef(p2);
+            if (gameMode === 'multi') { if (e.key === p2.ctrl.atk) p2.attack(p1); if (e.key === p2.ctrl.d) p2.useDef(p1); }
+        });
+        window.addEventListener('keyup', e => keys[e.key] = false);
+
+        function animate() {
+            if (!gameActive) return; window.requestAnimationFrame(animate);
+            c.clearRect(0,0,1024,576); c.fillStyle = '#222'; c.fillRect(0, 526, 1024, 50);
+
+            // Inputs P1
+            const p1A = p1Choices.armor; const p1P = p1Choices.pas;
+            let v1 = (p1P.includes(4) ? 10 : 7) * (p1A === 4 ? 1.5 : 1);
+            p1.velocity.x = 0; if(keys[p1.ctrl.l]) { p1.velocity.x = -v1; p1.side = -1; } if(keys[p1.ctrl.r]) { p1.velocity.x = v1; p1.side = 1; }
+            if(keys[p1.ctrl.u] && p1.velocity.y === 0 && p1.stamina > 20) { p1.velocity.y = p1A === 4 ? -25 : -18; p1.stamina -= 20; }
+
+            // Inputs P2
+            if(gameMode === 'multi') {
+                const p2A = p2Choices.armor; const p2P = p2Choices.pas;
+                let v2 = (p2P.includes(4) ? 10 : 7) * (p2A === 4 ? 1.5 : 1);
+                p2.velocity.x = 0; if(keys[p2.ctrl.l]) { p2.velocity.x = -v2; p2.side = -1; } if(keys[p2.ctrl.r]) { p2.velocity.x = v2; p2.side = 1; }
+                if(keys[p2.ctrl.u] && p2.velocity.y === 0 && p2.stamina > 20) { p2.velocity.y = p2A === 4 ? -25 : -18; p2.stamina -= 20; }
+            } else p2.isIA = true;
+
+            p1.update(); p2.update();
+
+            projectiles.forEach((p, i) => {
+                p.x += p.speed; c.fillStyle = 'orange'; c.beginPath(); c.arc(p.x, p.y, 20, 0, Math.PI*2); c.fill();
+                const t = p.owner === p1 ? p2 : p1;
+                if (t === p2 && p2Choices.armor === 3) { projectiles.splice(i,1); return; }
+                if (t === p1 && p1Choices.armor === 3) { projectiles.splice(i,1); return; }
+                if (p.x > t.position.x && p.x < t.position.x + 50 && p.y > t.position.y && p.y < t.position.y + 150) { t.takeDamage(30, p.owner); projectiles.splice(i,1); }
+            });
+
+            if (p1.health <= 0 || p2.health <= 0) {
+                gameActive = false; c.fillStyle = "gold"; c.font = "60px Arial"; c.textAlign = "center";
+                c.fillText(p1.health > 0 ? "FATALITY: P1" : "FATALITY: P2", 512, 288);
+                setTimeout(() => location.reload(), 3000);
+            }
+        }
+    </script>
+</body>
+</html>
